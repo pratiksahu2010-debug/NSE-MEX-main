@@ -1,0 +1,78 @@
+services:
+  - type: web
+    name: nse-fno-momentum-bot
+    runtime: python
+    region: oregon
+    plan: free
+    healthCheckPath: /ping
+    buildCommand: pip install -r requirements.txt
+    startCommand: "uvicorn main:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.8
+      - key: LOG_LEVEL
+        value: INFO
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: SIGNAL_MODE
+        value: SIGNAL_ONLY
+      - key: ORDERS_ENABLED
+        value: "false"
+      - key: MARKET_DATA_PROVIDER
+        value: https://apiconnect.angelone.in
+      - key: MAX_ACTIVE_SYMBOLS
+        value: "75"
+      - key: ADX_THRESHOLD_B
+        value: "22"
+      - key: ADX_THRESHOLD_A
+        value: "25"
+      - key: RVOL_THRESHOLD_B
+        value: "1.5"
+      - key: RVOL_THRESHOLD_A
+        value: "2.0"
+      - key: ATR_PERIOD
+        value: "14"
+      - key: EMA_FAST
+        value: "9"
+      - key: EMA_SLOW
+        value: "21"
+      - key: DATABASE_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: MARKET_DATA_API_KEY
+        sync: false
+      - key: MARKET_DATA_API_SECRET
+        sync: false
+      - key: ANGELONE_CLIENT_CODE
+        sync: false
+      - key: ANGELONE_PIN
+        sync: false
+      - key: ANGELONE_TOTP_SECRET
+        sync: false
+      - key: SQLALCHEMY_POOL_SIZE
+        value: "2"
+      - key: SQLALCHEMY_MAX_OVERFLOW
+        value: "1"
+      - key: ADX_PERIOD
+        value: "14"
+      - key: ATR_MULTIPLIER_B
+        value: "1.2"
+      - key: ATR_MULTIPLIER_A
+        value: "1.5"
+      - key: CLOSE_POSITION_PCT_B
+        value: "25"
+      - key: CLOSE_POSITION_PCT_A
+        value: "20"
+      - key: SIGNAL_COOLDOWN_CANDLES
+        value: "4"
+      - key: ATR_STOP_LOSS_MULTIPLIER
+        value: "1.5"
+      - key: ATR_TARGET_MULTIPLIER_1
+        value: "2.25"
+      - key: ATR_TARGET_MULTIPLIER_2
+        value: "3.0"
+      - key: MIN_RISK_REWARD
+        value: "1.5"
