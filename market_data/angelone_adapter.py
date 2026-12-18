@@ -467,14 +467,19 @@ class AngelOneAdapter:
 
     @staticmethod
     def _is_history_window_open(now=None):
-        """Only call the Angel One historical endpoint in the 08:00–09:00 IST pre-market window."""
+        """Allow bounded historical recovery on any weekday, including after market close.
+
+        Requests remain paced by request_interval_seconds and are never made on weekends.
+        The 08:00–09:00-only restriction could strand a process that starts late and
+        force it to wait for another trading day despite having a healthy API session.
+        """
         local_now = now or datetime.now(IST)
         minute_of_day = local_now.hour * 60 + local_now.minute
-        return local_now.weekday() < 5 and 8 * 60 <= minute_of_day < 9 * 60
+        return local_now.weekday() < 5 and 8 * 60 <= minute_of_day < 24 * 60
 
     @staticmethod
     def _next_history_window_start(now=None):
-        """Return the next weekday 08:00 IST history-fetch window."""
+        """Return the next weekday 08:00 IST recovery window."""
         from datetime import timedelta
         local_now = now or datetime.now(IST)
         target = local_now.replace(hour=8, minute=0, second=0, microsecond=0)
@@ -483,6 +488,16 @@ class AngelOneAdapter:
         while target.weekday() >= 5:
             target += timedelta(days=1)
         return target
+
+    @classmethod
+    def _next_history_retry_at(cls, now=None, delay_minutes=15):
+        """Retry a rate-limited history pass after a conservative cooldown, not tomorrow."""
+        from datetime import timedelta
+        local_now = now or datetime.now(IST)
+        retry_at = local_now + timedelta(minutes=max(1, int(delay_minutes)))
+        if cls._is_history_window_open(retry_at):
+            return retry_at
+        return cls._next_history_window_start(retry_at)
 
     @staticmethod
     def _count_valid_history_rows(rows, timeframe, now=None):
@@ -531,7 +546,7 @@ class AngelOneAdapter:
         return (priority, name)
 
     async def _warmup_history(self, api):
-        """Schedule history requests pre-market and keep signals blocked until REST history is validated."""
+        """Recover historical candles on weekdays; keep signals blocked until REST history is validated."""
         scheduler_started = time.monotonic()
         while not self._stop_event.is_set() and not self.history_warmup_complete:
             now = datetime.now(IST)
@@ -549,7 +564,12 @@ class AngelOneAdapter:
                 return
             if self.history_metrics.get("status") not in {"rate_limited", "window_closed"}:
                 return
-            next_start = self._next_history_window_start(datetime.now(IST))
+            now = datetime.now(IST)
+            if self.history_metrics.get("status") == "rate_limited":
+                # Respect SmartAPI throttling while allowing same-day recovery.
+                next_start = self._next_history_retry_at(now, delay_minutes=15)
+            else:
+                next_start = self._next_history_window_start(now)
             self.history_metrics["next_attempt_at"] = next_start.isoformat()
             while not self._stop_event.is_set() and not self.history_warmup_complete:
                 now = datetime.now(IST)
@@ -605,7 +625,7 @@ class AngelOneAdapter:
         return restored
 
     async def _warmup_history_pass(self, api):
-        """Run one pre-market-only, fair history pass with bounded transient retries."""
+        """Run one fair history pass with bounded pacing and transient retries."""
         started = time.monotonic()
         self.history_warmup_complete = False
         try:
@@ -762,7 +782,7 @@ class AngelOneAdapter:
                             self.history_metrics["status"] = "rate_limited"
                             next_pending.append((token, symbol))
                             logger.error(
-                                "Historical API rate limit hit; stopping all requests until the next pre-market window",
+                                "Historical API rate limit hit; pausing requests for the conservative cooldown",
                                 symbol=symbol,
                                 next_request_interval_seconds=round(interval, 2),
                             )

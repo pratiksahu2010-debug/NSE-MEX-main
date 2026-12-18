@@ -288,13 +288,15 @@ def test_history_rate_limit_stops_the_entire_premarket_pass_without_retry(monkey
     assert adapter.history_metrics["pending_symbols"] == 2
 
 
-def test_history_requests_are_restricted_to_weekday_premarket_window():
+def test_history_requests_allow_weekday_recovery_and_block_weekends():
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     tz = ZoneInfo("Asia/Kolkata")
     assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 8, 30, tzinfo=tz))
-    assert not AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 9, 15, tzinfo=tz))
+    # Late startup during market hours must still be able to seed indicator history.
+    assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 9, 15, tzinfo=tz))
+    assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 18, 30, tzinfo=tz))
     assert not AngelOneAdapter._is_history_window_open(datetime(2026, 12, 19, 8, 30, tzinfo=tz))
 
 
