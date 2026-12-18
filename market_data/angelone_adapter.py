@@ -467,10 +467,14 @@ class AngelOneAdapter:
 
     @staticmethod
     def _is_history_window_open(now=None):
-        """Only call the Angel One historical endpoint in the 08:00–09:00 IST pre-market window."""
-        local_now = now or datetime.now(IST)
-        minute_of_day = local_now.hour * 60 + local_now.minute
-        return local_now.weekday() < 5 and 8 * 60 <= minute_of_day < 9 * 60
+        """Historical candles can be fetched at any time; request pacing is the safety control.
+
+        The previous 08:00–09:00-only gate stranded services started after 09:00
+        until the next trading day. Angel One's historical endpoint returns
+        completed candles outside the live session too, so do not gate recovery
+        on a narrow clock window.
+        """
+        return True
 
     @staticmethod
     def _next_history_window_start(now=None):
@@ -531,33 +535,43 @@ class AngelOneAdapter:
         return (priority, name)
 
     async def _warmup_history(self, api):
-        """Schedule history requests pre-market and keep signals blocked until REST history is validated."""
+        """Seed history immediately, then retry incomplete symbols with bounded cooldowns."""
         scheduler_started = time.monotonic()
         while not self._stop_event.is_set() and not self.history_warmup_complete:
-            now = datetime.now(IST)
-            if not self._is_history_window_open(now):
-                next_start = self._next_history_window_start(now)
-                self.history_metrics["status"] = "waiting_for_premarket"
-                self.history_metrics["next_attempt_at"] = next_start.isoformat()
-                self.history_metrics["elapsed_seconds"] = round(time.monotonic() - scheduler_started, 2)
-                wait_seconds = max(1.0, (next_start - now).total_seconds())
-                await asyncio.sleep(min(60.0, wait_seconds))
-                continue
-
             complete = await self._warmup_history_pass(api)
             if complete or self.history_warmup_complete:
                 return
-            if self.history_metrics.get("status") not in {"rate_limited", "window_closed"}:
+            if self._stop_event.is_set() or self.history_metrics.get("status") == "stopped":
                 return
-            next_start = self._next_history_window_start(datetime.now(IST))
-            self.history_metrics["next_attempt_at"] = next_start.isoformat()
+
+            # A provider throttle needs a longer cool-off than a partial/failed
+            # response. Retry only unseeded symbols; successful seeds are retained.
+            status = str(self.history_metrics.get("status") or "partial")
+            if status == "rate_limited":
+                delay = max(60.0, float(os.getenv(
+                    "ANGELONE_HISTORY_RATE_LIMIT_COOLDOWN_SECONDS", "900"
+                )))
+            else:
+                delay = max(30.0, float(os.getenv(
+                    "ANGELONE_HISTORY_RETRY_SECONDS", "300"
+                )))
+            next_attempt = datetime.now(IST) + __import__("datetime").timedelta(seconds=delay)
+            self.history_metrics["next_attempt_at"] = next_attempt.isoformat()
+            self.history_metrics["elapsed_seconds"] = round(time.monotonic() - scheduler_started, 2)
+            logger.warning(
+                "Historical warm-up incomplete; retry scheduled",
+                status=status,
+                pending_symbols=self.history_metrics.get("pending_symbols"),
+                retry_seconds=round(delay, 1),
+                next_attempt_at=next_attempt.isoformat(),
+            )
+
             while not self._stop_event.is_set() and not self.history_warmup_complete:
-                now = datetime.now(IST)
-                wait_seconds = max(1.0, (next_start - now).total_seconds())
-                self.history_metrics["elapsed_seconds"] = round(time.monotonic() - scheduler_started, 2)
-                if wait_seconds <= 1.0:
+                remaining = (next_attempt - datetime.now(IST)).total_seconds()
+                if remaining <= 0:
                     break
-                await asyncio.sleep(min(60.0, wait_seconds))
+                self.history_metrics["elapsed_seconds"] = round(time.monotonic() - scheduler_started, 2)
+                await asyncio.sleep(min(30.0, remaining))
 
     async def _restore_history_cache(self, builder, now=None):
         """Restore a validated rolling candle history from Neon before calling REST."""
@@ -605,7 +619,7 @@ class AngelOneAdapter:
         return restored
 
     async def _warmup_history_pass(self, api):
-        """Run one pre-market-only, fair history pass with bounded transient retries."""
+        """Run one fair history pass with bounded pacing and transient retries."""
         started = time.monotonic()
         self.history_warmup_complete = False
         try:
