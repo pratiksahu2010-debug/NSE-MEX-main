@@ -15,7 +15,7 @@ import threading
 import time
 import traceback
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -555,7 +555,7 @@ class AngelOneAdapter:
                 delay = max(30.0, float(os.getenv(
                     "ANGELONE_HISTORY_RETRY_SECONDS", "300"
                 )))
-            next_attempt = datetime.now(IST) + __import__("datetime").timedelta(seconds=delay)
+            next_attempt = datetime.now(IST) + timedelta(seconds=delay)
             self.history_metrics["next_attempt_at"] = next_attempt.isoformat()
             self.history_metrics["elapsed_seconds"] = round(time.monotonic() - scheduler_started, 2)
             logger.warning(
