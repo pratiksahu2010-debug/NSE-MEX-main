@@ -288,35 +288,35 @@ def test_history_rate_limit_stops_the_entire_premarket_pass_without_retry(monkey
     assert adapter.history_metrics["pending_symbols"] == 2
 
 
-def test_history_requests_are_restricted_to_weekday_premarket_window():
+def test_history_requests_are_available_outside_premarket_window():
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     tz = ZoneInfo("Asia/Kolkata")
     assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 8, 30, tzinfo=tz))
-    assert not AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 9, 15, tzinfo=tz))
-    assert not AngelOneAdapter._is_history_window_open(datetime(2026, 12, 19, 8, 30, tzinfo=tz))
+    assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 17, 9, 15, tzinfo=tz))
+    assert AngelOneAdapter._is_history_window_open(datetime(2026, 12, 19, 8, 30, tzinfo=tz))
 
 
-
-def test_history_scheduler_waits_for_premarket_without_calling_rest_api(monkeypatch):
+def test_history_scheduler_starts_warmup_after_premarket_window(monkeypatch):
     adapter = AngelOneAdapter(["RELIANCE"], lambda _: None)
     adapter._token_to_symbol = {"token-1": "RELIANCE"}
     calls = []
 
     class API:
-        def getCandleData(self, params):
-            calls.append(params)
-            return {"status": True, "data": []}
+        pass
 
-    async def stop_after_first_wait(seconds):
-        adapter._stop_event.set()
+    async def warmup_pass(api):
+        calls.append(api)
+        adapter.history_warmup_complete = True
+        return True
 
+    # Even when the legacy window predicate says "closed", the scheduler
+    # must attempt warm-up immediately; the pass itself handles pacing/retries.
     monkeypatch.setattr(AngelOneAdapter, "_is_history_window_open", staticmethod(lambda now=None: False))
-    monkeypatch.setattr("market_data.angelone_adapter.asyncio.sleep", stop_after_first_wait)
+    monkeypatch.setattr(adapter, "_warmup_history_pass", warmup_pass)
 
     asyncio.run(adapter._warmup_history(API()))
 
-    assert calls == []
-    assert adapter.history_metrics["status"] == "waiting_for_premarket"
-    assert adapter.history_metrics["next_attempt_at"] is not None
+    assert len(calls) == 1
+    assert adapter.history_warmup_complete is True
