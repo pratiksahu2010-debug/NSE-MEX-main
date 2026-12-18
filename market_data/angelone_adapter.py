@@ -546,7 +546,7 @@ class AngelOneAdapter:
         return (priority, name)
 
     async def _warmup_history(self, api):
-        """Schedule history requests pre-market and keep signals blocked until REST history is validated."""
+        """Recover historical candles on weekdays; keep signals blocked until REST history is validated."""
         scheduler_started = time.monotonic()
         while not self._stop_event.is_set() and not self.history_warmup_complete:
             now = datetime.now(IST)
@@ -625,7 +625,7 @@ class AngelOneAdapter:
         return restored
 
     async def _warmup_history_pass(self, api):
-        """Run one pre-market-only, fair history pass with bounded transient retries."""
+        """Run one fair history pass with bounded pacing and transient retries."""
         started = time.monotonic()
         self.history_warmup_complete = False
         try:
@@ -782,7 +782,7 @@ class AngelOneAdapter:
                             self.history_metrics["status"] = "rate_limited"
                             next_pending.append((token, symbol))
                             logger.error(
-                                "Historical API rate limit hit; stopping all requests until the next pre-market window",
+                                "Historical API rate limit hit; pausing requests for the conservative cooldown",
                                 symbol=symbol,
                                 next_request_interval_seconds=round(interval, 2),
                             )
