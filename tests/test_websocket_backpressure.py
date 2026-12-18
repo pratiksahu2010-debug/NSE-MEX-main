@@ -202,6 +202,11 @@ def test_history_warmup_stays_blocked_when_api_rejects_history(monkeypatch):
     adapter = AngelOneAdapter(["RELIANCE"], lambda _: None)
     adapter._token_to_symbol = {"token-1": "RELIANCE"}
 
+    async def stop_after_first_retry_wait(seconds):
+        # This test verifies the blocked state, not the production retry loop.
+        adapter._stop_event.set()
+
+    monkeypatch.setattr("market_data.angelone_adapter.asyncio.sleep", stop_after_first_retry_wait)
     asyncio.run(adapter._warmup_history(API()))
 
     assert adapter.history_warmup_complete is False
